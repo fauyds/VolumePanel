@@ -1,0 +1,6 @@
+{
+  "name": "VolumePanel",
+  "description": "Custom volume panel overlay with curated styles and precision fine-tuning controls.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">VolumePanel</string>
+    <string name="accessibility_service_label">VolumePanel Volume Overlay</string>
+    <string name="accessibility_service_description">Intercepts hardware volume button presses to replace the system volume panel with your customized VolumePanel overlay.</string>
+    <string name="media_listener_service_label">VolumePanel Media Playback Sync</string>
+    <string name="per_element_colors_title">Per-Element Accent Colors</string>
+</resources>
