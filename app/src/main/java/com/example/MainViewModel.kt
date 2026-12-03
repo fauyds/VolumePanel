@@ -112,6 +112,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         registerVolumeReceiver()
         viewModelScope.launch {
             config.collect { current ->
+                extrasController.setEqualizerBandCount(current.equalizerBandCount)
                 if (!current.isReplacementEnabled || !current.holdToChangeVolume) {
                     volumeKeyRepeater.stopHold()
                 }
@@ -287,6 +288,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    fun setEqualizerPreampFraction(fraction: Float) {
+        extrasController.setEqualizerPreampFraction(
+            fraction = fraction,
+            hapticFeedback = config.value.hapticFeedback,
+        )
+    }
+
     fun dispatchMediaPrevious() {
         extrasController.dispatchMediaPrevious(config.value.hapticFeedback)
         scheduleDelayedMediaRefresh()
@@ -409,6 +417,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setHorizontalPieFullCardBottomButtons(enabled: Boolean) {
         viewModelScope.launch { repository.setHorizontalPieFullCardBottomButtons(enabled) }
+    }
+
+    fun setPieBottomExtraToolCards(enabled: Boolean) {
+        viewModelScope.launch { repository.setPieBottomExtraToolCards(enabled) }
+    }
+
+    fun setEqualizerBandCount(count: Int) {
+        viewModelScope.launch { repository.setEqualizerBandCount(count) }
     }
 
     fun setSliderStyle(sliderStyle: SliderStyle) {

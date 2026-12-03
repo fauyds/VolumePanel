@@ -11,6 +11,7 @@ import android.media.MediaMetadata
 import android.media.audiofx.AudioEffect
 import android.media.audiofx.DynamicsProcessing
 import android.media.audiofx.Equalizer
+import android.media.audiofx.LoudnessEnhancer
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
@@ -27,6 +28,7 @@ import com.example.service.MediaNotificationListenerService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlin.math.ln
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
@@ -43,8 +45,10 @@ class AudioPanelExtrasController private constructor(
     private val lock = Any()
 
     private var globalEffect: AttachedSessionEffect? = null
+    private var globalBooster: LoudnessEnhancer? = null
     private val sessionPackages = LinkedHashMap<Int, String?>()
     private val sessionEffects = LinkedHashMap<Int, AttachedSessionEffect>()
+    private val sessionBoosters = LinkedHashMap<Int, LoudnessEnhancer>()
     private var sessionReceiverRegistered = false
 
     @Volatile
@@ -52,6 +56,9 @@ class AudioPanelExtrasController private constructor(
 
     @Volatile
     private var optimisticPlayingUntilElapsedMs: Long = 0L
+
+    @Volatile
+    private var desiredBandCount: Int = EqualizerUiState.MIN_BAND_COUNT
 
     private val _equalizerState = MutableStateFlow(EqualizerUiState())
     val equalizerState: StateFlow<EqualizerUiState> = _equalizerState.asStateFlow()
@@ -75,11 +82,17 @@ class AudioPanelExtrasController private constructor(
                                 sessionEffects[sessionId] = effect
                             }
                         }
+                        if (!sessionBoosters.containsKey(sessionId)) {
+                            createBoosterForSession(sessionId)?.let { booster ->
+                                sessionBoosters[sessionId] = booster
+                            }
+                        }
                         syncEffectsToAudioLocked()
                     }
                     AudioEffect.ACTION_CLOSE_AUDIO_EFFECT_CONTROL_SESSION -> {
                         sessionPackages.remove(sessionId)
                         sessionEffects.remove(sessionId)?.release()
+                        sessionBoosters.remove(sessionId)?.let { releaseBoosterSafely(it) }
                         syncEffectsToAudioLocked()
                     }
                 }
@@ -102,6 +115,10 @@ class AudioPanelExtrasController private constructor(
             if (globalEffect == null || globalEffect?.hasControl() == false) {
                 globalEffect?.release()
                 globalEffect = createEffectForSession(0, _equalizerState.value.bands)
+            }
+            if (globalBooster == null || !hasBoosterControl(globalBooster)) {
+                globalBooster?.let { releaseBoosterSafely(it) }
+                globalBooster = createBoosterForSession(0)
             }
             syncEffectsToAudioLocked()
         }
@@ -250,7 +267,9 @@ class AudioPanelExtrasController private constructor(
             val safeIndex = ((presetIndex % presets.size) + presets.size) % presets.size
 
             val primaryNativeEq = findPrimaryNativeEqualizerLocked()
-            val appliedFromHardware = if (primaryNativeEq != null) {
+            val matchesHardwareBands = primaryNativeEq != null &&
+                runCatching { primaryNativeEq.eq.numberOfBands.toInt() == current.bands.size }.getOrDefault(false)
+            val appliedFromHardware = if (matchesHardwareBands && primaryNativeEq != null) {
                 runCatching {
                     val eq = primaryNativeEq.eq
                     if (!eq.hasControl()) return@runCatching null
@@ -268,7 +287,7 @@ class AudioPanelExtrasController private constructor(
             }
 
             val updatedBands = appliedFromHardware ?: run {
-                val curve = fallbackCurveForPreset(presets[safeIndex])
+                val curve = fallbackCurveForPreset(presets[safeIndex], current.bands.size)
                 current.bands.mapIndexed { idx, band ->
                     val curveFraction = curve.getOrElse(idx) { 0.5f }
                     val range = (band.maxLevelMb - band.minLevelMb).coerceAtLeast(1)
@@ -285,7 +304,9 @@ class AudioPanelExtrasController private constructor(
                 bands = updatedBands,
             )
             _equalizerState.value = nextState
-            syncEffectsToAudioLocked(preferredPresetIndex = safeIndex)
+            syncEffectsToAudioLocked(
+                preferredPresetIndex = if (appliedFromHardware != null) safeIndex else null,
+            )
             saveEqPreferencesLocked(nextState)
             nextState
         }
@@ -293,6 +314,71 @@ class AudioPanelExtrasController private constructor(
             systemAudioController.triggerSubtleTick()
         }
         return updated
+    }
+
+    fun setEqualizerBandCount(bandCount: Int): EqualizerUiState {
+        val targetCount = bandCount.coerceIn(
+            EqualizerUiState.MIN_BAND_COUNT,
+            EqualizerUiState.MAX_BAND_COUNT,
+        )
+        return synchronized(lock) {
+            val current = _equalizerState.value
+            if (desiredBandCount == targetCount && current.bands.size == targetCount) {
+                return@synchronized current
+            }
+            desiredBandCount = targetCount
+
+            val minMb = current.bands.firstOrNull()?.minLevelMb ?: -1500
+            val maxMb = current.bands.firstOrNull()?.maxLevelMb ?: 1500
+            val templateBands = EqualizerUiState.bandsForCount(targetCount, minMb, maxMb)
+
+            // Recreate effects so DynamicsProcessing/NativeEqualizer matches the requested band count
+            recreateAllEqEffectsLocked(templateBands)
+
+            val primaryNativeEq = findPrimaryNativeEqualizerLocked()
+            val matchesHardwareBands = primaryNativeEq != null &&
+                runCatching { primaryNativeEq.eq.numberOfBands.toInt() == targetCount }.getOrDefault(false)
+            val nextPresets = if (matchesHardwareBands && primaryNativeEq != null) {
+                runCatching {
+                    val eq = primaryNativeEq.eq
+                    (0 until eq.numberOfPresets.toInt().coerceAtMost(6)).map { idx ->
+                        eq.getPresetName(idx.toShort()).ifBlank { "Preset ${idx + 1}" }
+                    }.ifEmpty { EqualizerUiState.DEFAULT_PRESETS }
+                }.getOrDefault(EqualizerUiState.DEFAULT_PRESETS)
+            } else {
+                EqualizerUiState.DEFAULT_PRESETS
+            }
+
+            val nextPresetIndex = if (current.selectedPresetIndex in nextPresets.indices) {
+                current.selectedPresetIndex
+            } else {
+                -1
+            }
+
+            val nextBands = if (nextPresetIndex in nextPresets.indices) {
+                val curve = fallbackCurveForPreset(nextPresets[nextPresetIndex], targetCount)
+                templateBands.mapIndexed { idx, band ->
+                    val curveFraction = curve.getOrElse(idx) { 0.5f }
+                    val range = (band.maxLevelMb - band.minLevelMb).coerceAtLeast(1)
+                    val targetMb = (band.minLevelMb + range * curveFraction).roundToInt()
+                        .coerceIn(band.minLevelMb, band.maxLevelMb)
+                    band.copy(levelMb = targetMb)
+                }
+            } else {
+                resampleBandsByLogFreq(current.bands, templateBands)
+            }
+
+            val nextState = current.copy(
+                isHardwareAttached = hasAnyAttachedEffectLocked(),
+                presets = nextPresets,
+                selectedPresetIndex = nextPresetIndex,
+                bands = nextBands,
+            )
+            _equalizerState.value = nextState
+            syncEffectsToAudioLocked()
+            saveEqPreferencesLocked(nextState)
+            nextState
+        }
     }
 
     fun setEqualizerBandFraction(
@@ -320,6 +406,34 @@ class AudioPanelExtrasController private constructor(
                 isHardwareAttached = hasAnyAttachedEffectLocked(),
                 selectedPresetIndex = -1,
                 bands = updatedBands,
+            )
+            _equalizerState.value = nextState
+            syncEffectsToAudioLocked()
+            saveEqPreferencesLocked(nextState)
+            nextState
+        }
+        if (hapticFeedback) {
+            systemAudioController.triggerSubtleTick()
+        }
+        return updated
+    }
+
+    fun setEqualizerPreampFraction(
+        fraction: Float,
+        hapticFeedback: Boolean,
+    ): EqualizerUiState {
+        val clampedFraction = fraction.coerceIn(0f, 1f)
+        val updated = synchronized(lock) {
+            ensureEffectsReadyLocked()
+            val current = _equalizerState.value
+            val range = (current.maxPreampGainMb - current.minPreampGainMb).coerceAtLeast(1)
+            val targetMb = (current.minPreampGainMb + range * clampedFraction).roundToInt()
+                .coerceIn(current.minPreampGainMb, current.maxPreampGainMb)
+
+            val nextState = current.copy(
+                isEnabled = true,
+                isHardwareAttached = hasAnyAttachedEffectLocked(),
+                preampGainMb = targetMb,
             )
             _equalizerState.value = nextState
             syncEffectsToAudioLocked()
@@ -434,8 +548,12 @@ class AudioPanelExtrasController private constructor(
             }
             runCatching { globalEffect?.release() }
             globalEffect = null
+            globalBooster?.let { releaseBoosterSafely(it) }
+            globalBooster = null
             sessionEffects.values.forEach { runCatching { it.release() } }
             sessionEffects.clear()
+            sessionBoosters.values.forEach { releaseBoosterSafely(it) }
+            sessionBoosters.clear()
             sessionPackages.clear()
         }
     }
@@ -464,7 +582,11 @@ class AudioPanelExtrasController private constructor(
             existingGlobal?.release()
             globalEffect = createEffectForSession(0, currentBands)
         }
-        val sessionIds = sessionEffects.keys.toList()
+        if (globalBooster == null || !hasBoosterControl(globalBooster)) {
+            globalBooster?.let { releaseBoosterSafely(it) }
+            globalBooster = createBoosterForSession(0)
+        }
+        val sessionIds = (sessionEffects.keys + sessionBoosters.keys + sessionPackages.keys).toSet()
         sessionIds.forEach { sessionId ->
             val currentEffect = sessionEffects[sessionId]
             if (currentEffect == null || !currentEffect.hasControl()) {
@@ -476,6 +598,16 @@ class AudioPanelExtrasController private constructor(
                     sessionEffects.remove(sessionId)
                 }
             }
+            val currentBooster = sessionBoosters[sessionId]
+            if (currentBooster == null || !hasBoosterControl(currentBooster)) {
+                currentBooster?.let { releaseBoosterSafely(it) }
+                val recreatedBooster = createBoosterForSession(sessionId)
+                if (recreatedBooster != null) {
+                    sessionBoosters[sessionId] = recreatedBooster
+                } else {
+                    sessionBoosters.remove(sessionId)
+                }
+            }
         }
     }
 
@@ -483,15 +615,42 @@ class AudioPanelExtrasController private constructor(
         val state = _equalizerState.value
         val activeSessionsTarget = resolveActivePerAppSessionIdsLocked()
 
+        var anyPerAppBoosterSucceeded = false
+        val boostedSessionIds = mutableSetOf<Int>()
+        sessionBoosters.keys.toList().forEach { sessionId ->
+            val booster = sessionBoosters[sessionId] ?: return@forEach
+            val shouldBoost = state.isEnabled && state.preampGainMb > 0 && sessionId in activeSessionsTarget
+            val applied = applyBoosterWithRecoveryLocked(
+                sessionId = sessionId,
+                booster = booster,
+                enabled = shouldBoost,
+                gainMb = state.preampGainMb,
+                onReplaced = { replacement ->
+                    if (replacement != null) {
+                        sessionBoosters[sessionId] = replacement
+                    } else {
+                        sessionBoosters.remove(sessionId)
+                    }
+                },
+            )
+            if (shouldBoost && applied) {
+                anyPerAppBoosterSucceeded = true
+                boostedSessionIds.add(sessionId)
+            }
+        }
+
         var anyPerAppSucceeded = false
-        sessionEffects.forEach { (sessionId, effect) ->
+        sessionEffects.keys.toList().forEach { sessionId ->
+            val effect = sessionEffects[sessionId] ?: return@forEach
             val shouldEnable = state.isEnabled && sessionId in activeSessionsTarget
+            val fallbackPreampMb = if (shouldEnable && sessionId !in boostedSessionIds) state.preampGainMb else 0
             val applied = applyWithRecoveryLocked(
                 sessionId = sessionId,
                 effect = effect,
                 enabled = shouldEnable,
                 bands = state.bands,
                 presetIndex = if (shouldEnable) preferredPresetIndex else null,
+                preampGainMb = fallbackPreampMb,
                 onReplaced = { replacement ->
                     if (replacement != null) {
                         sessionEffects[sessionId] = replacement
@@ -505,8 +664,20 @@ class AudioPanelExtrasController private constructor(
             }
         }
 
-        // Only enable session 0 when no per-app audio session effect is actively processing the stream
+        // Only enable session 0 when no per-app audio session is actively handling that effect
+        val boostGlobal = state.isEnabled && state.preampGainMb > 0 && !anyPerAppBoosterSucceeded
+        val globalBoosterApplied = globalBooster?.let { booster ->
+            applyBoosterWithRecoveryLocked(
+                sessionId = 0,
+                booster = booster,
+                enabled = boostGlobal,
+                gainMb = state.preampGainMb,
+                onReplaced = { replacement -> globalBooster = replacement },
+            )
+        } ?: false
+
         val enableGlobal = state.isEnabled && !anyPerAppSucceeded
+        val globalFallbackPreampMb = if (enableGlobal && !(boostGlobal && globalBoosterApplied)) state.preampGainMb else 0
         globalEffect?.let { effect ->
             applyWithRecoveryLocked(
                 sessionId = 0,
@@ -514,6 +685,7 @@ class AudioPanelExtrasController private constructor(
                 enabled = enableGlobal,
                 bands = state.bands,
                 presetIndex = if (enableGlobal) preferredPresetIndex else null,
+                preampGainMb = globalFallbackPreampMb,
                 onReplaced = { replacement -> globalEffect = replacement },
             )
         }
@@ -525,9 +697,10 @@ class AudioPanelExtrasController private constructor(
         enabled: Boolean,
         bands: List<EqualizerBandState>,
         presetIndex: Int?,
+        preampGainMb: Int,
         onReplaced: (AttachedSessionEffect?) -> Unit,
     ): Boolean {
-        if (effect.apply(enabled = enabled, bands = bands, presetIndex = presetIndex)) {
+        if (effect.apply(enabled = enabled, bands = bands, presetIndex = presetIndex, preampGainMb = preampGainMb)) {
             return true
         }
         // Control may have been lost to another audio effect client; try recreating with fallback
@@ -538,17 +711,77 @@ class AudioPanelExtrasController private constructor(
             preferDynamicsFallback = effect is AttachedSessionEffect.NativeEqualizer,
         )
         onReplaced(recreated)
-        return recreated?.apply(enabled = enabled, bands = bands, presetIndex = presetIndex) ?: false
+        return recreated?.apply(
+            enabled = enabled,
+            bands = bands,
+            presetIndex = presetIndex,
+            preampGainMb = preampGainMb,
+        ) ?: false
+    }
+
+    private fun applyBoosterWithRecoveryLocked(
+        sessionId: Int,
+        booster: LoudnessEnhancer,
+        enabled: Boolean,
+        gainMb: Int,
+        onReplaced: (LoudnessEnhancer?) -> Unit,
+    ): Boolean {
+        if (applyBoosterDirect(booster, enabled, gainMb)) {
+            return true
+        }
+        releaseBoosterSafely(booster)
+        val recreated = createBoosterForSession(sessionId)
+        onReplaced(recreated)
+        return if (recreated != null) applyBoosterDirect(recreated, enabled, gainMb) else false
+    }
+
+    private fun applyBoosterDirect(
+        booster: LoudnessEnhancer,
+        enabled: Boolean,
+        gainMb: Int,
+    ): Boolean {
+        return runCatching {
+            if (!booster.hasControl()) return@runCatching false
+            val targetGain = if (enabled) gainMb.coerceAtLeast(0) else 0
+            booster.setTargetGain(targetGain)
+            val shouldBeEnabled = enabled && targetGain > 0
+            if (booster.enabled != shouldBeEnabled) {
+                booster.enabled = shouldBeEnabled
+            }
+            true
+        }.getOrDefault(false)
+    }
+
+    private fun createBoosterForSession(sessionId: Int): LoudnessEnhancer? {
+        return runCatching {
+            val le = LoudnessEnhancer(sessionId)
+            if (!le.hasControl()) {
+                releaseBoosterSafely(le)
+                null
+            } else {
+                le
+            }
+        }.getOrNull()
+    }
+
+    private fun hasBoosterControl(booster: LoudnessEnhancer?): Boolean {
+        return booster != null && runCatching { booster.hasControl() }.getOrDefault(false)
+    }
+
+    private fun releaseBoosterSafely(booster: LoudnessEnhancer) {
+        runCatching { booster.enabled = false }
+        runCatching { booster.release() }
     }
 
     private fun resolveActivePerAppSessionIdsLocked(): Set<Int> {
-        if (sessionEffects.isEmpty()) return emptySet()
+        val candidateIds = (sessionEffects.keys + sessionBoosters.keys).toSet()
+        if (candidateIds.isEmpty()) return emptySet()
         if (hasNotificationListenerAccess(appContext)) {
             val playingPackage = findActiveMediaController()
                 ?.takeIf { it.playbackState?.state == PlaybackState.STATE_PLAYING }
                 ?.packageName
             if (!playingPackage.isNullOrBlank()) {
-                val matching = sessionEffects.keys.filter { sessionPackages[it] == playingPackage }.toSet()
+                val matching = candidateIds.filter { sessionPackages[it] == playingPackage }.toSet()
                 if (matching.isNotEmpty()) {
                     return matching
                 }
@@ -556,7 +789,7 @@ class AudioPanelExtrasController private constructor(
                 return emptySet()
             }
         }
-        return sessionEffects.keys.toSet()
+        return candidateIds
     }
 
     private fun findPrimaryNativeEqualizerLocked(): AttachedSessionEffect.NativeEqualizer? {
@@ -567,7 +800,21 @@ class AudioPanelExtrasController private constructor(
     }
 
     private fun hasAnyAttachedEffectLocked(): Boolean {
-        return globalEffect != null || sessionEffects.isNotEmpty()
+        return globalEffect != null || sessionEffects.isNotEmpty() ||
+            globalBooster != null || sessionBoosters.isNotEmpty()
+    }
+
+    private fun recreateAllEqEffectsLocked(bands: List<EqualizerBandState>) {
+        globalEffect?.release()
+        globalEffect = createEffectForSession(0, bands)
+        val sessionIds = (sessionEffects.keys + sessionPackages.keys).toSet()
+        sessionIds.forEach { sessionId ->
+            sessionEffects.remove(sessionId)?.release()
+            val recreated = createEffectForSession(sessionId, bands)
+            if (recreated != null) {
+                sessionEffects[sessionId] = recreated
+            }
+        }
     }
 
     private fun createEffectForSession(
@@ -575,22 +822,30 @@ class AudioPanelExtrasController private constructor(
         bands: List<EqualizerBandState>,
         preferDynamicsFallback: Boolean = false,
     ): AttachedSessionEffect? {
-        if (!preferDynamicsFallback) {
-            val normalEq = runCatching { Equalizer(EFFECT_PRIORITY, sessionId) }.getOrNull()
-            if (normalEq != null) {
-                if (runCatching { normalEq.hasControl() }.getOrDefault(false)) {
-                    return AttachedSessionEffect.NativeEqualizer(sessionId, normalEq)
-                }
-                runCatching { normalEq.release() }
-            }
+        val preferDynamics = preferDynamicsFallback ||
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && bands.size > EqualizerUiState.MIN_BAND_COUNT)
 
-            val elevatedEq = runCatching { Equalizer(EFFECT_PRIORITY_ELEVATED, sessionId) }.getOrNull()
-            if (elevatedEq != null) {
-                if (runCatching { elevatedEq.hasControl() }.getOrDefault(false)) {
-                    return AttachedSessionEffect.NativeEqualizer(sessionId, elevatedEq)
-                }
-                runCatching { elevatedEq.release() }
+        if (preferDynamics && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            createDynamicsEq(sessionId, bands)?.let { return it }
+            if (preferDynamicsFallback) {
+                return null
             }
+        }
+
+        val normalEq = runCatching { Equalizer(EFFECT_PRIORITY, sessionId) }.getOrNull()
+        if (normalEq != null) {
+            if (runCatching { normalEq.hasControl() }.getOrDefault(false)) {
+                return AttachedSessionEffect.NativeEqualizer(sessionId, normalEq)
+            }
+            runCatching { normalEq.release() }
+        }
+
+        val elevatedEq = runCatching { Equalizer(EFFECT_PRIORITY_ELEVATED, sessionId) }.getOrNull()
+        if (elevatedEq != null) {
+            if (runCatching { elevatedEq.hasControl() }.getOrDefault(false)) {
+                return AttachedSessionEffect.NativeEqualizer(sessionId, elevatedEq)
+            }
+            runCatching { elevatedEq.release() }
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -683,12 +938,18 @@ class AudioPanelExtrasController private constructor(
     }
 
     private fun initEqualizerStateLocked(): EqualizerUiState {
-        val defaultBands = EqualizerUiState.defaultBands()
+        val savedBandCount = prefs.getInt(KEY_BAND_COUNT, EqualizerUiState.MIN_BAND_COUNT)
+            .coerceIn(EqualizerUiState.MIN_BAND_COUNT, EqualizerUiState.MAX_BAND_COUNT)
+        desiredBandCount = savedBandCount
+        val defaultBands = EqualizerUiState.bandsForCount(savedBandCount)
         val effect = createEffectForSession(0, defaultBands)
         globalEffect = effect
+        globalBooster = createBoosterForSession(0)
 
         val nativeEq = (effect as? AttachedSessionEffect.NativeEqualizer)?.eq
-        val baseState = if (nativeEq != null) {
+        val matchesHardwareBands = nativeEq != null &&
+            runCatching { nativeEq.numberOfBands.toInt() == savedBandCount }.getOrDefault(false)
+        val baseState = if (nativeEq != null && matchesHardwareBands) {
             val bands = readBandsFromHardware(nativeEq) ?: defaultBands
             val hwPresets = (0 until nativeEq.numberOfPresets.toInt().coerceAtMost(6)).map { idx ->
                 nativeEq.getPresetName(idx.toShort()).ifBlank { "Preset ${idx + 1}" }
@@ -703,12 +964,20 @@ class AudioPanelExtrasController private constructor(
                 bands = bands,
             )
         } else {
+            val rangeBands = if (nativeEq != null) {
+                val range = runCatching { nativeEq.bandLevelRange }.getOrNull()
+                val minMb = range?.getOrElse(0) { -1500 }?.toInt() ?: -1500
+                val maxMb = range?.getOrElse(1) { 1500 }?.toInt()?.coerceAtLeast(minMb + 100) ?: 1500
+                EqualizerUiState.bandsForCount(savedBandCount, minMb, maxMb)
+            } else {
+                defaultBands
+            }
             EqualizerUiState(
                 isEnabled = false,
-                isHardwareAttached = effect != null,
+                isHardwareAttached = effect != null || globalBooster != null,
                 presets = EqualizerUiState.DEFAULT_PRESETS,
                 selectedPresetIndex = 0,
-                bands = defaultBands,
+                bands = rangeBands,
             )
         }
 
@@ -729,11 +998,14 @@ class AudioPanelExtrasController private constructor(
         } else {
             baseState.bands
         }
+        val savedPreampMb = prefs.getInt(KEY_PREAMP_MB, baseState.preampGainMb)
+            .coerceIn(baseState.minPreampGainMb, baseState.maxPreampGainMb)
 
         return baseState.copy(
             isEnabled = savedEnabled,
             selectedPresetIndex = savedPreset,
             bands = restoredBands,
+            preampGainMb = savedPreampMb,
         )
     }
 
@@ -741,8 +1013,10 @@ class AudioPanelExtrasController private constructor(
         prefs.edit()
             .putBoolean(KEY_USER_CONFIGURED, true)
             .putBoolean(KEY_ENABLED, state.isEnabled)
+            .putInt(KEY_BAND_COUNT, state.bands.size.coerceIn(EqualizerUiState.MIN_BAND_COUNT, EqualizerUiState.MAX_BAND_COUNT))
             .putInt(KEY_PRESET_INDEX, state.selectedPresetIndex)
             .putString(KEY_BAND_LEVELS_CSV, state.bands.joinToString(",") { it.levelMb.toString() })
+            .putInt(KEY_PREAMP_MB, state.preampGainMb)
             .apply()
     }
 
@@ -773,6 +1047,7 @@ class AudioPanelExtrasController private constructor(
             enabled: Boolean,
             bands: List<EqualizerBandState>,
             presetIndex: Int?,
+            preampGainMb: Int,
         ): Boolean
         abstract fun release()
 
@@ -786,6 +1061,7 @@ class AudioPanelExtrasController private constructor(
                 enabled: Boolean,
                 bands: List<EqualizerBandState>,
                 presetIndex: Int?,
+                preampGainMb: Int,
             ): Boolean {
                 return runCatching {
                     if (!eq.hasControl()) return@runCatching false
@@ -795,17 +1071,27 @@ class AudioPanelExtrasController private constructor(
                     if (!enabled) return@runCatching true
 
                     val hwPresetCount = eq.numberOfPresets.toInt()
-                    if (presetIndex != null && presetIndex in 0 until hwPresetCount) {
+                    val count = eq.numberOfBands.toInt()
+                    if (presetIndex != null && bands.size == count && presetIndex in 0 until hwPresetCount) {
                         eq.usePreset(presetIndex.toShort())
                     } else {
-                        val count = eq.numberOfBands.toInt()
                         val range = eq.bandLevelRange
                         val minMb = range.getOrElse(0) { -1500 }.toInt()
                         val maxMb = range.getOrElse(1) { 1500 }.toInt().coerceAtLeast(minMb + 100)
-                        bands.forEach { band ->
-                            if (band.bandIndex in 0 until count) {
-                                val target = band.levelMb.coerceIn(minMb, maxMb).toShort()
-                                eq.setBandLevel(band.bandIndex.toShort(), target)
+                        if (bands.size == count) {
+                            bands.forEach { band ->
+                                if (band.bandIndex in 0 until count) {
+                                    val target = band.levelMb.coerceIn(minMb, maxMb).toShort()
+                                    eq.setBandLevel(band.bandIndex.toShort(), target)
+                                }
+                            }
+                        } else if (bands.isNotEmpty()) {
+                            for (idx in 0 until count) {
+                                val hwCenterHz = (eq.getCenterFreq(idx.toShort()) / 1000).coerceAtLeast(20)
+                                val interpolated = interpolateLevelMbAtFreq(hwCenterHz, bands)
+                                    .coerceIn(minMb, maxMb)
+                                    .toShort()
+                                eq.setBandLevel(idx.toShort(), interpolated)
                             }
                         }
                     }
@@ -830,6 +1116,7 @@ class AudioPanelExtrasController private constructor(
                 enabled: Boolean,
                 bands: List<EqualizerBandState>,
                 presetIndex: Int?,
+                preampGainMb: Int,
             ): Boolean {
                 return runCatching {
                     if (!dp.hasControl()) return@runCatching false
@@ -846,6 +1133,7 @@ class AudioPanelExtrasController private constructor(
                         eq.setBand(idx, DynamicsProcessing.EqBand(enabled, cutoffHz, gainDb))
                     }
                     dp.setPreEqAllChannelsTo(eq)
+                    dp.setInputGainAllChannelsTo(if (enabled) (preampGainMb / 100f).coerceIn(0f, 24f) else 0f)
                     if (dp.enabled != enabled) {
                         dp.enabled = enabled
                     }
@@ -864,8 +1152,10 @@ class AudioPanelExtrasController private constructor(
         private const val PREFS_NAME = "volume_panel_eq_prefs"
         private const val KEY_USER_CONFIGURED = "user_configured"
         private const val KEY_ENABLED = "enabled"
+        private const val KEY_BAND_COUNT = "band_count"
         private const val KEY_PRESET_INDEX = "preset_index"
         private const val KEY_BAND_LEVELS_CSV = "band_levels_csv"
+        private const val KEY_PREAMP_MB = "preamp_mb"
 
         private const val EFFECT_PRIORITY = 1000
         private const val EFFECT_PRIORITY_ELEVATED = 100_000
@@ -959,14 +1249,84 @@ class AudioPanelExtrasController private constructor(
             else -> "${hz}Hz"
         }
 
-        fun fallbackCurveForPreset(name: String): List<Float> {
-            return when {
+        @JvmOverloads
+        fun fallbackCurveForPreset(name: String, bandCount: Int = 5): List<Float> {
+            val anchorFreqs = listOf(60, 230, 910, 3600, 14000)
+            val baseCurve = when {
                 name.contains("bass", ignoreCase = true) -> listOf(0.84f, 0.72f, 0.50f, 0.48f, 0.52f)
                 name.contains("vocal", ignoreCase = true) -> listOf(0.38f, 0.54f, 0.78f, 0.70f, 0.45f)
                 name.contains("treble", ignoreCase = true) -> listOf(0.42f, 0.46f, 0.52f, 0.76f, 0.86f)
                 name.contains("rock", ignoreCase = true) -> listOf(0.76f, 0.58f, 0.44f, 0.68f, 0.78f)
                 else -> listOf(0.50f, 0.50f, 0.50f, 0.50f, 0.50f)
             }
+            val safeCount = bandCount.coerceIn(
+                EqualizerUiState.MIN_BAND_COUNT,
+                EqualizerUiState.MAX_BAND_COUNT,
+            )
+            if (safeCount == 5) return baseCurve
+
+            val targetBands = EqualizerUiState.bandsForCount(safeCount)
+            return targetBands.map { target ->
+                interpolateFractionAtFreq(target.centerFreqHz, anchorFreqs, baseCurve)
+            }
+        }
+
+        internal fun interpolateLevelMbAtFreq(
+            targetFreqHz: Int,
+            sourceBands: List<EqualizerBandState>,
+        ): Int {
+            if (sourceBands.isEmpty()) return 0
+            val sorted = sourceBands.sortedBy { it.centerFreqHz }
+            if (targetFreqHz <= sorted.first().centerFreqHz) return sorted.first().levelMb
+            if (targetFreqHz >= sorted.last().centerFreqHz) return sorted.last().levelMb
+            for (i in 0 until sorted.lastIndex) {
+                val left = sorted[i]
+                val right = sorted[i + 1]
+                if (targetFreqHz in left.centerFreqHz..right.centerFreqHz) {
+                    val logLeft = ln(left.centerFreqHz.coerceAtLeast(1).toDouble())
+                    val logRight = ln(right.centerFreqHz.coerceAtLeast(1).toDouble())
+                    val span = (logRight - logLeft).coerceAtLeast(1e-6)
+                    val t = ((ln(targetFreqHz.coerceAtLeast(1).toDouble()) - logLeft) / span)
+                        .toFloat()
+                        .coerceIn(0f, 1f)
+                    return (left.levelMb + (right.levelMb - left.levelMb) * t).roundToInt()
+                }
+            }
+            return sorted.last().levelMb
+        }
+
+        internal fun resampleBandsByLogFreq(
+            sourceBands: List<EqualizerBandState>,
+            targetBands: List<EqualizerBandState>,
+        ): List<EqualizerBandState> {
+            if (sourceBands.isEmpty()) return targetBands
+            return targetBands.map { target ->
+                val interpolated = interpolateLevelMbAtFreq(target.centerFreqHz, sourceBands)
+                    .coerceIn(target.minLevelMb, target.maxLevelMb)
+                target.copy(levelMb = interpolated)
+            }
+        }
+
+        private fun interpolateFractionAtFreq(
+            targetFreqHz: Int,
+            anchorFreqs: List<Int>,
+            anchorFractions: List<Float>,
+        ): Float {
+            if (targetFreqHz <= anchorFreqs.first()) return anchorFractions.first()
+            if (targetFreqHz >= anchorFreqs.last()) return anchorFractions.last()
+            for (i in 0 until anchorFreqs.lastIndex) {
+                val f0 = anchorFreqs[i]
+                val f1 = anchorFreqs[i + 1]
+                if (targetFreqHz in f0..f1) {
+                    val log0 = ln(f0.toDouble())
+                    val log1 = ln(f1.toDouble())
+                    val span = (log1 - log0).coerceAtLeast(1e-6)
+                    val t = ((ln(targetFreqHz.toDouble()) - log0) / span).toFloat().coerceIn(0f, 1f)
+                    return (anchorFractions[i] + (anchorFractions[i + 1] - anchorFractions[i]) * t)
+                        .coerceIn(0f, 1f)
+                }
+            }
+            return anchorFractions.last()
         }
     }
 }

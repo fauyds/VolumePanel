@@ -146,6 +146,7 @@ class VolumePanelAccessibilityService :
         serviceScope.launch {
             repository.configFlow.collect { config ->
                 configState.value = config
+                extrasController.setEqualizerBandCount(config.equalizerBandCount)
                 if (!config.isReplacementEnabled || !config.holdToChangeVolume) {
                     volumeKeyRepeater.stopHold()
                 }
@@ -438,6 +439,13 @@ class VolumePanelAccessibilityService :
                             onSetEqualizerBandFraction = { bandIndex, fraction ->
                                 extrasController.setEqualizerBandFraction(
                                     bandIndex = bandIndex,
+                                    fraction = fraction,
+                                    hapticFeedback = config.hapticFeedback,
+                                )
+                                scheduleAutoDismiss()
+                            },
+                            onSetEqualizerPreampFraction = { fraction ->
+                                extrasController.setEqualizerPreampFraction(
                                     fraction = fraction,
                                     hapticFeedback = config.hapticFeedback,
                                 )

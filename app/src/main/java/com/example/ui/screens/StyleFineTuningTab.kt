@@ -103,6 +103,7 @@ fun StyleFineTuningTab(
     onToggleEqualizerEnabled: () -> Unit,
     onSelectEqualizerPreset: (Int) -> Unit,
     onSetEqualizerBandFraction: (Int, Float) -> Unit,
+    onSetEqualizerPreampFraction: (Float) -> Unit = {},
     onMediaPrevious: () -> Unit,
     onMediaPlayPause: () -> Unit,
     onMediaNext: () -> Unit,
@@ -128,6 +129,8 @@ fun StyleFineTuningTab(
     onSetHoldToChangeVolume: (Boolean) -> Unit,
     onSetSquareButtons: (Boolean) -> Unit,
     onSetHorizontalPieFullCardBottomButtons: (Boolean) -> Unit,
+    onSetPieBottomExtraToolCards: (Boolean) -> Unit = {},
+    onSetEqualizerBandCount: (Int) -> Unit = {},
     onSetSliderStyle: (SliderStyle) -> Unit,
     onUpdateM3Slider: (M3SliderConfig) -> Unit,
     onUpdateStraightSlider: (StraightSliderConfig) -> Unit,
@@ -170,6 +173,7 @@ fun StyleFineTuningTab(
                     onToggleEqualizerEnabled = onToggleEqualizerEnabled,
                     onSelectEqualizerPreset = onSelectEqualizerPreset,
                     onSetEqualizerBandFraction = onSetEqualizerBandFraction,
+                    onSetEqualizerPreampFraction = onSetEqualizerPreampFraction,
                     onMediaPrevious = onMediaPrevious,
                     onMediaPlayPause = onMediaPlayPause,
                     onMediaNext = onMediaNext,
@@ -206,6 +210,7 @@ fun StyleFineTuningTab(
                 onToggleEqualizerEnabled = onToggleEqualizerEnabled,
                 onSelectEqualizerPreset = onSelectEqualizerPreset,
                 onSetEqualizerBandFraction = onSetEqualizerBandFraction,
+                onSetEqualizerPreampFraction = onSetEqualizerPreampFraction,
                 onMediaPrevious = onMediaPrevious,
                 onMediaPlayPause = onMediaPlayPause,
                 onMediaNext = onMediaNext,
@@ -231,6 +236,8 @@ fun StyleFineTuningTab(
                 onSetHoldToChangeVolume = onSetHoldToChangeVolume,
                 onSetSquareButtons = onSetSquareButtons,
                 onSetHorizontalPieFullCardBottomButtons = onSetHorizontalPieFullCardBottomButtons,
+                onSetPieBottomExtraToolCards = onSetPieBottomExtraToolCards,
+                onSetEqualizerBandCount = onSetEqualizerBandCount,
                 onSetSliderStyle = onSetSliderStyle,
                 onUpdateM3Slider = onUpdateM3Slider,
                 onUpdateStraightSlider = onUpdateStraightSlider,
@@ -262,6 +269,7 @@ fun StyleFineTuningTab(
             onToggleEqualizerEnabled = onToggleEqualizerEnabled,
             onSelectEqualizerPreset = onSelectEqualizerPreset,
             onSetEqualizerBandFraction = onSetEqualizerBandFraction,
+            onSetEqualizerPreampFraction = onSetEqualizerPreampFraction,
             onMediaPrevious = onMediaPrevious,
             onMediaPlayPause = onMediaPlayPause,
             onMediaNext = onMediaNext,
@@ -287,6 +295,8 @@ fun StyleFineTuningTab(
             onSetHoldToChangeVolume = onSetHoldToChangeVolume,
             onSetSquareButtons = onSetSquareButtons,
             onSetHorizontalPieFullCardBottomButtons = onSetHorizontalPieFullCardBottomButtons,
+            onSetPieBottomExtraToolCards = onSetPieBottomExtraToolCards,
+            onSetEqualizerBandCount = onSetEqualizerBandCount,
             onSetSliderStyle = onSetSliderStyle,
             onUpdateM3Slider = onUpdateM3Slider,
             onUpdateStraightSlider = onUpdateStraightSlider,
@@ -319,6 +329,7 @@ private fun FineTunePreviewCard(
     onToggleEqualizerEnabled: () -> Unit,
     onSelectEqualizerPreset: (Int) -> Unit,
     onSetEqualizerBandFraction: (Int, Float) -> Unit,
+    onSetEqualizerPreampFraction: (Float) -> Unit,
     onMediaPrevious: () -> Unit,
     onMediaPlayPause: () -> Unit,
     onMediaNext: () -> Unit,
@@ -388,6 +399,7 @@ private fun FineTunePreviewCard(
                 onToggleEqualizerEnabled = onToggleEqualizerEnabled,
                 onSelectEqualizerPreset = onSelectEqualizerPreset,
                 onSetEqualizerBandFraction = onSetEqualizerBandFraction,
+                onSetEqualizerPreampFraction = onSetEqualizerPreampFraction,
                 onMediaPrevious = onMediaPrevious,
                 onMediaPlayPause = onMediaPlayPause,
                 onMediaNext = onMediaNext,
@@ -415,6 +427,7 @@ private fun FineTuneControlsList(
     onToggleEqualizerEnabled: () -> Unit,
     onSelectEqualizerPreset: (Int) -> Unit,
     onSetEqualizerBandFraction: (Int, Float) -> Unit,
+    onSetEqualizerPreampFraction: (Float) -> Unit,
     onMediaPrevious: () -> Unit,
     onMediaPlayPause: () -> Unit,
     onMediaNext: () -> Unit,
@@ -440,6 +453,8 @@ private fun FineTuneControlsList(
     onSetHoldToChangeVolume: (Boolean) -> Unit,
     onSetSquareButtons: (Boolean) -> Unit,
     onSetHorizontalPieFullCardBottomButtons: (Boolean) -> Unit,
+    onSetPieBottomExtraToolCards: (Boolean) -> Unit,
+    onSetEqualizerBandCount: (Int) -> Unit,
     onSetSliderStyle: (SliderStyle) -> Unit,
     onUpdateM3Slider: (M3SliderConfig) -> Unit,
     onUpdateStraightSlider: (StraightSliderConfig) -> Unit,
@@ -478,6 +493,7 @@ private fun FineTuneControlsList(
                     onToggleEqualizerEnabled = onToggleEqualizerEnabled,
                     onSelectEqualizerPreset = onSelectEqualizerPreset,
                     onSetEqualizerBandFraction = onSetEqualizerBandFraction,
+                    onSetEqualizerPreampFraction = onSetEqualizerPreampFraction,
                     onMediaPrevious = onMediaPrevious,
                     onMediaPlayPause = onMediaPlayPause,
                     onMediaNext = onMediaNext,
@@ -753,10 +769,10 @@ private fun FineTuneControlsList(
             }
         }
 
-        // Section 3: Behavior & Streams (10 grouped cards)
+        // Section 3: Behavior & Streams (12 grouped cards)
         item {
             ExpressiveGroupedSection(title = "Behavior & Streams") {
-                ExpressiveGroupedCardItem(index = 0, count = 10) {
+                ExpressiveGroupedCardItem(index = 0, count = 12) {
                     Text(
                         text = "Auto-Dismiss Timeout",
                         style = MaterialTheme.typography.titleSmall,
@@ -773,7 +789,7 @@ private fun FineTuneControlsList(
                     )
                 }
 
-                ExpressiveGroupedCardItem(index = 1, count = 10) {
+                ExpressiveGroupedCardItem(index = 1, count = 12) {
                     Text(
                         text = "Volume Key Target",
                         style = MaterialTheme.typography.titleSmall,
@@ -790,7 +806,7 @@ private fun FineTuneControlsList(
                     )
                 }
 
-                ExpressiveGroupedCardItem(index = 2, count = 10) {
+                ExpressiveGroupedCardItem(index = 2, count = 12) {
                     ExpressiveSwitchRow(
                         title = "Haptic Tick Feedback",
                         subtitle = "Subtle vibration per volume step",
@@ -801,7 +817,7 @@ private fun FineTuneControlsList(
                     )
                 }
 
-                ExpressiveGroupedCardItem(index = 3, count = 10) {
+                ExpressiveGroupedCardItem(index = 3, count = 12) {
                     ExpressiveSwitchRow(
                         title = "Expandable Stream Drawer",
                         subtitle = "Show button to expand Media, Ring, Alarm & Call",
@@ -812,7 +828,7 @@ private fun FineTuneControlsList(
                     )
                 }
 
-                ExpressiveGroupedCardItem(index = 4, count = 10) {
+                ExpressiveGroupedCardItem(index = 4, count = 12) {
                     ExpressiveSwitchRow(
                         title = "Ringer Mode Button",
                         subtitle = "Show button to cycle Ring, Vibrate & Silent",
@@ -823,7 +839,7 @@ private fun FineTuneControlsList(
                     )
                 }
 
-                ExpressiveGroupedCardItem(index = 5, count = 10) {
+                ExpressiveGroupedCardItem(index = 5, count = 12) {
                     ExpressiveSwitchRow(
                         title = "Equalizer Button",
                         subtitle = "Expand the panel with an audio equalizer card",
@@ -834,7 +850,33 @@ private fun FineTuneControlsList(
                     )
                 }
 
-                ExpressiveGroupedCardItem(index = 6, count = 10) {
+                ExpressiveGroupedCardItem(index = 6, count = 12) {
+                    Text(
+                        text = "Equalizer Band Quantity",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = ExpressiveTheme.colors.textPrimary,
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "Number of adjustable frequency bands (5–10)",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = ExpressiveTheme.colors.textSecondary,
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    ExpressiveSegmentedSelectorHorizontal(
+                        options = (EqualizerUiState.MIN_BAND_COUNT..EqualizerUiState.MAX_BAND_COUNT).toList(),
+                        selectedOption = config.equalizerBandCount.coerceIn(
+                            EqualizerUiState.MIN_BAND_COUNT,
+                            EqualizerUiState.MAX_BAND_COUNT,
+                        ),
+                        onOptionSelected = onSetEqualizerBandCount,
+                        labelProvider = { it.toString() },
+                        insideCard = true,
+                        testTagPrefix = "eq_band_count_selector",
+                    )
+                }
+
+                ExpressiveGroupedCardItem(index = 7, count = 12) {
                     ExpressiveSwitchRow(
                         title = "Media Playback Button",
                         subtitle = "Expand the panel with track playback controls",
@@ -845,7 +887,7 @@ private fun FineTuneControlsList(
                     )
                 }
 
-                ExpressiveGroupedCardItem(index = 7, count = 10) {
+                ExpressiveGroupedCardItem(index = 8, count = 12) {
                     ExpressiveSwitchRow(
                         title = "Hold Button to Change Volume",
                         subtitle = "Continuously adjust volume while holding volume keys",
@@ -856,7 +898,7 @@ private fun FineTuneControlsList(
                     )
                 }
 
-                ExpressiveGroupedCardItem(index = 8, count = 10) {
+                ExpressiveGroupedCardItem(index = 9, count = 12) {
                     ExpressiveSwitchRow(
                         title = "1:1 Square Buttons",
                         subtitle = "Keep Ringer, Expand, Equalizer & Media buttons 1:1",
@@ -867,7 +909,7 @@ private fun FineTuneControlsList(
                     )
                 }
 
-                ExpressiveGroupedCardItem(index = 9, count = 10) {
+                ExpressiveGroupedCardItem(index = 10, count = 12) {
                     ExpressiveSwitchRow(
                         title = "Bottom Action Buttons",
                         subtitle = "Move buttons below Full Card slider in horizontal Android 9",
@@ -875,6 +917,17 @@ private fun FineTuneControlsList(
                         checked = config.horizontalPieFullCardBottomButtons,
                         onCheckedChange = onSetHorizontalPieFullCardBottomButtons,
                         testTag = "switch_horizontal_pie_full_card_bottom_buttons",
+                    )
+                }
+
+                ExpressiveGroupedCardItem(index = 11, count = 12) {
+                    ExpressiveSwitchRow(
+                        title = "Bottom Equalizer & Media Card",
+                        subtitle = "Move equalizer or playback card below Android 9 panel",
+                        icon = Icons.Rounded.VerticalAlignBottom,
+                        checked = config.pieBottomExtraToolCards,
+                        onCheckedChange = onSetPieBottomExtraToolCards,
+                        testTag = "switch_pie_bottom_extra_tool_cards",
                     )
                 }
             }

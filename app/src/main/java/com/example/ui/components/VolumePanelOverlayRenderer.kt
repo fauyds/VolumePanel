@@ -164,6 +164,7 @@ fun VolumePanelOverlayView(
     onToggleEqualizerEnabled: () -> Unit = {},
     onSelectEqualizerPreset: (Int) -> Unit = {},
     onSetEqualizerBandFraction: (Int, Float) -> Unit = { _, _ -> },
+    onSetEqualizerPreampFraction: (Float) -> Unit = {},
     onMediaPrevious: () -> Unit = {},
     onMediaPlayPause: () -> Unit = {},
     onMediaNext: () -> Unit = {},
@@ -191,6 +192,7 @@ fun VolumePanelOverlayView(
             onToggleEqualizerEnabled = onToggleEqualizerEnabled,
             onSelectEqualizerPreset = onSelectEqualizerPreset,
             onSetEqualizerBandFraction = onSetEqualizerBandFraction,
+            onSetEqualizerPreampFraction = onSetEqualizerPreampFraction,
             onMediaPrevious = onMediaPrevious,
             onMediaPlayPause = onMediaPlayPause,
             onMediaNext = onMediaNext,
@@ -216,6 +218,7 @@ fun VolumePanelOverlayView(
             onToggleEqualizerEnabled = onToggleEqualizerEnabled,
             onSelectEqualizerPreset = onSelectEqualizerPreset,
             onSetEqualizerBandFraction = onSetEqualizerBandFraction,
+            onSetEqualizerPreampFraction = onSetEqualizerPreampFraction,
             onMediaPrevious = onMediaPrevious,
             onMediaPlayPause = onMediaPlayPause,
             onMediaNext = onMediaNext,
@@ -241,6 +244,7 @@ fun VolumePanelOverlayView(
             onToggleEqualizerEnabled = onToggleEqualizerEnabled,
             onSelectEqualizerPreset = onSelectEqualizerPreset,
             onSetEqualizerBandFraction = onSetEqualizerBandFraction,
+            onSetEqualizerPreampFraction = onSetEqualizerPreampFraction,
             onMediaPrevious = onMediaPrevious,
             onMediaPlayPause = onMediaPlayPause,
             onMediaNext = onMediaNext,
@@ -266,6 +270,7 @@ fun VolumePanelOverlayView(
             onToggleEqualizerEnabled = onToggleEqualizerEnabled,
             onSelectEqualizerPreset = onSelectEqualizerPreset,
             onSetEqualizerBandFraction = onSetEqualizerBandFraction,
+            onSetEqualizerPreampFraction = onSetEqualizerPreampFraction,
             onMediaPrevious = onMediaPrevious,
             onMediaPlayPause = onMediaPlayPause,
             onMediaNext = onMediaNext,
@@ -326,6 +331,7 @@ private fun Android8OverlayView(
     onToggleEqualizerEnabled: () -> Unit,
     onSelectEqualizerPreset: (Int) -> Unit,
     onSetEqualizerBandFraction: (Int, Float) -> Unit,
+    onSetEqualizerPreampFraction: (Float) -> Unit,
     onMediaPrevious: () -> Unit,
     onMediaPlayPause: () -> Unit,
     onMediaNext: () -> Unit,
@@ -627,6 +633,7 @@ private fun Android8OverlayView(
                     onToggleEnabled = onToggleEqualizerEnabled,
                     onSelectPreset = onSelectEqualizerPreset,
                     onSetBandFraction = onSetEqualizerBandFraction,
+                    onSetPreampFraction = onSetEqualizerPreampFraction,
                     onUserInteraction = onUserInteraction,
                 )
             }
@@ -741,6 +748,7 @@ private fun Android6OverlayView(
     onToggleEqualizerEnabled: () -> Unit,
     onSelectEqualizerPreset: (Int) -> Unit,
     onSetEqualizerBandFraction: (Int, Float) -> Unit,
+    onSetEqualizerPreampFraction: (Float) -> Unit,
     onMediaPrevious: () -> Unit,
     onMediaPlayPause: () -> Unit,
     onMediaNext: () -> Unit,
@@ -1027,6 +1035,7 @@ private fun Android6OverlayView(
                     onToggleEnabled = onToggleEqualizerEnabled,
                     onSelectPreset = onSelectEqualizerPreset,
                     onSetBandFraction = onSetEqualizerBandFraction,
+                    onSetPreampFraction = onSetEqualizerPreampFraction,
                     onUserInteraction = onUserInteraction,
                 )
             }
@@ -1147,6 +1156,7 @@ private fun Android44OverlayView(
     onToggleEqualizerEnabled: () -> Unit,
     onSelectEqualizerPreset: (Int) -> Unit,
     onSetEqualizerBandFraction: (Int, Float) -> Unit,
+    onSetEqualizerPreampFraction: (Float) -> Unit,
     onMediaPrevious: () -> Unit,
     onMediaPlayPause: () -> Unit,
     onMediaNext: () -> Unit,
@@ -1437,6 +1447,7 @@ private fun Android44OverlayView(
                     onToggleEnabled = onToggleEqualizerEnabled,
                     onSelectPreset = onSelectEqualizerPreset,
                     onSetBandFraction = onSetEqualizerBandFraction,
+                    onSetPreampFraction = onSetEqualizerPreampFraction,
                     onUserInteraction = onUserInteraction,
                 )
             }
@@ -1700,6 +1711,7 @@ private fun PieClassicOverlayView(
     onToggleEqualizerEnabled: () -> Unit,
     onSelectEqualizerPreset: (Int) -> Unit,
     onSetEqualizerBandFraction: (Int, Float) -> Unit,
+    onSetEqualizerPreampFraction: (Float) -> Unit,
     onMediaPrevious: () -> Unit,
     onMediaPlayPause: () -> Unit,
     onMediaNext: () -> Unit,
@@ -1754,7 +1766,15 @@ private fun PieClassicOverlayView(
     }
     val topTileHeightDp = thicknessDp
     val toolTileHeightDp = if (config.squareButtons) thicknessDp else (46f * compactPreviewScale).dp
-    val extraToolCardWidthDp = (164f * compactPreviewScale).dp
+    val eqSliderColumnCount = 1 + equalizerState.bands.size.coerceIn(
+        EqualizerUiState.MIN_BAND_COUNT,
+        EqualizerUiState.MAX_BAND_COUNT,
+    )
+    val extraToolCardWidthDp = if (isEqualizerExpanded && config.showEqualizerButton) {
+        ((120f + eqSliderColumnCount * 14f).coerceAtLeast(180f) * compactPreviewScale).dp
+    } else {
+        (164f * compactPreviewScale).dp
+    }
     val columnGapDp = (6f * compactPreviewScale).dp
     val iconSizeDp = (21f * compactPreviewScale).dp
 
@@ -1772,24 +1792,27 @@ private fun PieClassicOverlayView(
                 val collapseIcon = if (dockLeft) Icons.Rounded.ChevronLeft else Icons.Rounded.ChevronRight
                 val showExtraToolCards = (isEqualizerExpanded && config.showEqualizerButton) ||
                     (isMediaPlaybackExpanded && config.showMediaPlaybackButton)
+                val placeToolCardsAtBottom = config.pieBottomExtraToolCards
+                val showSideToolCards = showExtraToolCards && !placeToolCardsAtBottom
+                val showBottomToolCards = showExtraToolCards && placeToolCardsAtBottom
                 val topLeadSpacerDp = if (config.showRingerModeButton) topTileHeightDp + tileGapDp else 0.dp
                 val expandedCount = if (config.expandableStreams && isExpanded) expandedStreams.size else 0
 
                 val mainWidthDp = thicknessDp.coerceAtMost(maxWidth)
                 val expandedGapTotalDp = if (expandedCount > 0) columnGapDp * expandedCount else 0.dp
-                val toolGapDp = if (showExtraToolCards) columnGapDp else 0.dp
+                val toolGapDp = if (showSideToolCards) columnGapDp else 0.dp
                 val remainingForExtrasDp =
                     (maxWidth - mainWidthDp - expandedGapTotalDp - toolGapDp).coerceAtLeast(0.dp)
 
                 val desiredExpandedTotalDp = thicknessDp * expandedCount
-                val desiredToolWidthDp = if (showExtraToolCards) extraToolCardWidthDp else 0.dp
+                val desiredToolWidthDp = if (showSideToolCards) extraToolCardWidthDp else 0.dp
                 val desiredExtrasTotalDp = desiredExpandedTotalDp + desiredToolWidthDp
 
                 val (targetExpandedThicknessDp, targetToolCardWidthDp) = when {
                     desiredExtrasTotalDp <= remainingForExtrasDp || desiredExtrasTotalDp <= 0.dp -> {
                         thicknessDp to extraToolCardWidthDp
                     }
-                    expandedCount > 0 && showExtraToolCards -> {
+                    expandedCount > 0 && showSideToolCards -> {
                         val scaleDown = remainingForExtrasDp / desiredExtrasTotalDp
                         val minExpandedDp = (40f * compactPreviewScale).dp
                         val minToolDp = (120f * compactPreviewScale).dp
@@ -1807,7 +1830,7 @@ private fun PieClassicOverlayView(
                         (remainingForExtrasDp / expandedCount).coerceAtLeast((36f * compactPreviewScale).dp) to
                             extraToolCardWidthDp
                     }
-                    showExtraToolCards -> {
+                    showSideToolCards -> {
                         thicknessDp to remainingForExtrasDp.coerceAtLeast((100f * compactPreviewScale).dp)
                     }
                     else -> thicknessDp to extraToolCardWidthDp
@@ -1830,33 +1853,53 @@ private fun PieClassicOverlayView(
                     label = "pieVerticalToolWidth",
                 )
 
+                val sliderRowTotalWidthDp = mainWidthDp + if (expandedCount > 0) {
+                    effectiveExpandedThicknessDp * expandedCount + expandedGapTotalDp
+                } else {
+                    0.dp
+                }
+                val desiredBottomToolWidthDp = if (isEqualizerExpanded && config.showEqualizerButton) {
+                    ((128f + eqSliderColumnCount * 15f).coerceAtLeast(216f) * compactPreviewScale).dp
+                } else {
+                    (216f * compactPreviewScale).dp
+                }
+                val bottomToolCardWidthDp = maxOf(desiredBottomToolWidthDp, sliderRowTotalWidthDp)
+                    .coerceAtMost(maxWidth.coerceAtLeast(mainWidthDp))
+
+                Column(
+                    horizontalAlignment = if (dockLeft) Alignment.Start else Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(columnGapDp),
+                ) {
                 Row(verticalAlignment = Alignment.Top) {
                     if (!dockLeft) {
-                        PieExtraToolCardsColumn(
-                            visible = showExtraToolCards,
-                            showEqualizer = isEqualizerExpanded && config.showEqualizerButton,
-                            showMediaPlayback = isMediaPlaybackExpanded && config.showMediaPlaybackButton,
-                            equalizerState = equalizerState,
-                            mediaPlaybackState = mediaPlaybackState,
-                            mediaStreamState = snapshot.stateFor(AudioStreamKind.MEDIA),
-                            resolvedColors = resolvedColors,
-                            cornerDp = cornerDp,
-                            cardWidthDp = effectiveToolCardWidthDp,
-                            topSpacerDp = topLeadSpacerDp,
-                            tileGapDp = tileGapDp,
-                            sidePaddingStartDp = 0.dp,
-                            sidePaddingEndDp = columnGapDp,
-                            compactPreviewScale = compactPreviewScale,
-                            onToggleEqualizerEnabled = onToggleEqualizerEnabled,
-                            onSelectEqualizerPreset = onSelectEqualizerPreset,
-                            onSetEqualizerBandFraction = onSetEqualizerBandFraction,
-                            onMediaPrevious = onMediaPrevious,
-                            onMediaPlayPause = onMediaPlayPause,
-                            onMediaNext = onMediaNext,
-                            onMediaSeekToFraction = onMediaSeekToFraction,
-                            onOpenMediaSyncSettings = onOpenMediaSyncSettings,
-                            onUserInteraction = onUserInteraction,
-                        )
+                        if (!placeToolCardsAtBottom) {
+                            PieExtraToolCardsColumn(
+                                visible = showSideToolCards,
+                                showEqualizer = isEqualizerExpanded && config.showEqualizerButton,
+                                showMediaPlayback = isMediaPlaybackExpanded && config.showMediaPlaybackButton,
+                                equalizerState = equalizerState,
+                                mediaPlaybackState = mediaPlaybackState,
+                                mediaStreamState = snapshot.stateFor(AudioStreamKind.MEDIA),
+                                resolvedColors = resolvedColors,
+                                cornerDp = cornerDp,
+                                cardWidthDp = effectiveToolCardWidthDp,
+                                topSpacerDp = topLeadSpacerDp,
+                                tileGapDp = tileGapDp,
+                                sidePaddingStartDp = 0.dp,
+                                sidePaddingEndDp = columnGapDp,
+                                compactPreviewScale = compactPreviewScale,
+                                onToggleEqualizerEnabled = onToggleEqualizerEnabled,
+                                onSelectEqualizerPreset = onSelectEqualizerPreset,
+                                onSetEqualizerBandFraction = onSetEqualizerBandFraction,
+                                onSetEqualizerPreampFraction = onSetEqualizerPreampFraction,
+                                onMediaPrevious = onMediaPrevious,
+                                onMediaPlayPause = onMediaPlayPause,
+                                onMediaNext = onMediaNext,
+                                onMediaSeekToFraction = onMediaSeekToFraction,
+                                onOpenMediaSyncSettings = onOpenMediaSyncSettings,
+                                onUserInteraction = onUserInteraction,
+                            )
+                        }
                         if (config.expandableStreams) {
                             ExpandedVerticalColumns(
                                 visible = isExpanded,
@@ -2023,32 +2066,62 @@ private fun PieClassicOverlayView(
                             },
                         )
                     }
-                    PieExtraToolCardsColumn(
-                        visible = showExtraToolCards,
-                        showEqualizer = isEqualizerExpanded && config.showEqualizerButton,
-                        showMediaPlayback = isMediaPlaybackExpanded && config.showMediaPlaybackButton,
-                        equalizerState = equalizerState,
-                        mediaPlaybackState = mediaPlaybackState,
-                        mediaStreamState = snapshot.stateFor(AudioStreamKind.MEDIA),
-                        resolvedColors = resolvedColors,
-                        cornerDp = cornerDp,
-                        cardWidthDp = effectiveToolCardWidthDp,
-                        topSpacerDp = topLeadSpacerDp,
-                        tileGapDp = tileGapDp,
-                        sidePaddingStartDp = columnGapDp,
-                        sidePaddingEndDp = 0.dp,
-                        compactPreviewScale = compactPreviewScale,
-                        onToggleEqualizerEnabled = onToggleEqualizerEnabled,
-                        onSelectEqualizerPreset = onSelectEqualizerPreset,
-                        onSetEqualizerBandFraction = onSetEqualizerBandFraction,
-                        onMediaPrevious = onMediaPrevious,
-                        onMediaPlayPause = onMediaPlayPause,
-                        onMediaNext = onMediaNext,
-                        onMediaSeekToFraction = onMediaSeekToFraction,
-                        onOpenMediaSyncSettings = onOpenMediaSyncSettings,
-                        onUserInteraction = onUserInteraction,
-                    )
+                    if (!placeToolCardsAtBottom) {
+                        PieExtraToolCardsColumn(
+                            visible = showSideToolCards,
+                            showEqualizer = isEqualizerExpanded && config.showEqualizerButton,
+                            showMediaPlayback = isMediaPlaybackExpanded && config.showMediaPlaybackButton,
+                            equalizerState = equalizerState,
+                            mediaPlaybackState = mediaPlaybackState,
+                            mediaStreamState = snapshot.stateFor(AudioStreamKind.MEDIA),
+                            resolvedColors = resolvedColors,
+                            cornerDp = cornerDp,
+                            cardWidthDp = effectiveToolCardWidthDp,
+                            topSpacerDp = topLeadSpacerDp,
+                            tileGapDp = tileGapDp,
+                            sidePaddingStartDp = columnGapDp,
+                            sidePaddingEndDp = 0.dp,
+                            compactPreviewScale = compactPreviewScale,
+                            onToggleEqualizerEnabled = onToggleEqualizerEnabled,
+                            onSelectEqualizerPreset = onSelectEqualizerPreset,
+                            onSetEqualizerBandFraction = onSetEqualizerBandFraction,
+                            onSetEqualizerPreampFraction = onSetEqualizerPreampFraction,
+                            onMediaPrevious = onMediaPrevious,
+                            onMediaPlayPause = onMediaPlayPause,
+                            onMediaNext = onMediaNext,
+                            onMediaSeekToFraction = onMediaSeekToFraction,
+                            onOpenMediaSyncSettings = onOpenMediaSyncSettings,
+                            onUserInteraction = onUserInteraction,
+                        )
+                    }
                 }
+            }
+
+            if (placeToolCardsAtBottom) {
+                PieExtraToolCardsBottomSection(
+                    visible = showBottomToolCards,
+                    showEqualizer = isEqualizerExpanded && config.showEqualizerButton,
+                    showMediaPlayback = isMediaPlaybackExpanded && config.showMediaPlaybackButton,
+                    equalizerState = equalizerState,
+                    mediaPlaybackState = mediaPlaybackState,
+                    mediaStreamState = snapshot.stateFor(AudioStreamKind.MEDIA),
+                    resolvedColors = resolvedColors,
+                    cornerDp = cornerDp,
+                    cardWidthDp = bottomToolCardWidthDp,
+                    tileGapDp = tileGapDp,
+                    compactPreviewScale = compactPreviewScale,
+                    onToggleEqualizerEnabled = onToggleEqualizerEnabled,
+                    onSelectEqualizerPreset = onSelectEqualizerPreset,
+                    onSetEqualizerBandFraction = onSetEqualizerBandFraction,
+                    onSetEqualizerPreampFraction = onSetEqualizerPreampFraction,
+                    onMediaPrevious = onMediaPrevious,
+                    onMediaPlayPause = onMediaPlayPause,
+                    onMediaNext = onMediaNext,
+                    onMediaSeekToFraction = onMediaSeekToFraction,
+                    onOpenMediaSyncSettings = onOpenMediaSyncSettings,
+                    onUserInteraction = onUserInteraction,
+                )
+            }
             }
             }
         } else {
@@ -2246,6 +2319,7 @@ private fun PieClassicOverlayView(
                                 onToggleEnabled = onToggleEqualizerEnabled,
                                 onSelectPreset = onSelectEqualizerPreset,
                                 onSetBandFraction = onSetEqualizerBandFraction,
+                                onSetPreampFraction = onSetEqualizerPreampFraction,
                                 onUserInteraction = onUserInteraction,
                             )
                         }
@@ -2478,6 +2552,7 @@ private fun PieClassicOverlayView(
                                 onToggleEnabled = onToggleEqualizerEnabled,
                                 onSelectPreset = onSelectEqualizerPreset,
                                 onSetBandFraction = onSetEqualizerBandFraction,
+                                onSetPreampFraction = onSetEqualizerPreampFraction,
                                 onUserInteraction = onUserInteraction,
                             )
                         }
@@ -2529,6 +2604,7 @@ private fun PieExtraToolCardsColumn(
     onToggleEqualizerEnabled: () -> Unit,
     onSelectEqualizerPreset: (Int) -> Unit,
     onSetEqualizerBandFraction: (Int, Float) -> Unit,
+    onSetEqualizerPreampFraction: (Float) -> Unit,
     onMediaPrevious: () -> Unit,
     onMediaPlayPause: () -> Unit,
     onMediaNext: () -> Unit,
@@ -2567,6 +2643,86 @@ private fun PieExtraToolCardsColumn(
                     onToggleEnabled = onToggleEqualizerEnabled,
                     onSelectPreset = onSelectEqualizerPreset,
                     onSetBandFraction = onSetEqualizerBandFraction,
+                    onSetPreampFraction = onSetEqualizerPreampFraction,
+                    onUserInteraction = onUserInteraction,
+                )
+            }
+
+            AnimatedVisibility(
+                visible = showMediaPlayback,
+                enter = fadeIn() + expandVertically(clip = false),
+                exit = fadeOut() + shrinkVertically(clip = false),
+            ) {
+                MediaPlaybackOverlayCard(
+                    mediaState = mediaPlaybackState,
+                    mediaStreamState = mediaStreamState,
+                    colors = resolvedColors,
+                    cornerDp = cornerDp,
+                    compactPreviewScale = compactPreviewScale,
+                    shadowElevation = 6.dp,
+                    widthDp = cardWidthDp,
+                    onPrevious = onMediaPrevious,
+                    onPlayPause = onMediaPlayPause,
+                    onNext = onMediaNext,
+                    onSeekToFraction = onMediaSeekToFraction,
+                    onOpenSyncSettings = onOpenMediaSyncSettings,
+                    onUserInteraction = onUserInteraction,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PieExtraToolCardsBottomSection(
+    visible: Boolean,
+    showEqualizer: Boolean,
+    showMediaPlayback: Boolean,
+    equalizerState: EqualizerUiState,
+    mediaPlaybackState: MediaPlaybackUiState,
+    mediaStreamState: StreamVolumeState,
+    resolvedColors: ResolvedOverlayColors,
+    cornerDp: Dp,
+    cardWidthDp: Dp,
+    tileGapDp: Dp,
+    compactPreviewScale: Float,
+    onToggleEqualizerEnabled: () -> Unit,
+    onSelectEqualizerPreset: (Int) -> Unit,
+    onSetEqualizerBandFraction: (Int, Float) -> Unit,
+    onSetEqualizerPreampFraction: (Float) -> Unit,
+    onMediaPrevious: () -> Unit,
+    onMediaPlayPause: () -> Unit,
+    onMediaNext: () -> Unit,
+    onMediaSeekToFraction: (Float) -> Unit,
+    onOpenMediaSyncSettings: () -> Unit,
+    onUserInteraction: () -> Unit,
+) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn() + expandVertically(clip = false),
+        exit = fadeOut() + shrinkVertically(clip = false),
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(tileGapDp),
+        ) {
+            AnimatedVisibility(
+                visible = showEqualizer,
+                enter = fadeIn() + expandVertically(clip = false),
+                exit = fadeOut() + shrinkVertically(clip = false),
+            ) {
+                EqualizerOverlayCard(
+                    eqState = equalizerState,
+                    colors = resolvedColors,
+                    cornerDp = cornerDp,
+                    compactPreviewScale = compactPreviewScale,
+                    shadowElevation = 6.dp,
+                    widthDp = cardWidthDp,
+                    compactPresetHeader = cardWidthDp < (200f * compactPreviewScale).dp,
+                    tallSliders = true,
+                    onToggleEnabled = onToggleEqualizerEnabled,
+                    onSelectPreset = onSelectEqualizerPreset,
+                    onSetBandFraction = onSetEqualizerBandFraction,
+                    onSetPreampFraction = onSetEqualizerPreampFraction,
                     onUserInteraction = onUserInteraction,
                 )
             }

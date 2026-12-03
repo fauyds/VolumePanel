@@ -31,6 +31,7 @@ class ExampleUnitTest {
         assertTrue(config.showRingerModeButton)
         assertTrue(config.showEqualizerButton)
         assertTrue(config.showMediaPlaybackButton)
+        assertFalse(config.pieBottomExtraToolCards)
     }
 
     @Test
@@ -279,5 +280,55 @@ class ExampleUnitTest {
         )
         assertTrue(expired)
         assertTrue(clearOnExpire)
+    }
+
+    @Test
+    fun equalizerUiState_computesPreampFractionAndDbLabel() {
+        val flat = EqualizerUiState(preampGainMb = 0, minPreampGainMb = 0, maxPreampGainMb = 1500)
+        assertEquals(0f, flat.preampFraction, 0.001f)
+        assertEquals("+0dB", flat.preampDbLabel)
+
+        val mid = flat.copy(preampGainMb = 750)
+        assertEquals(0.5f, mid.preampFraction, 0.001f)
+        assertEquals("+7.5dB", mid.preampDbLabel)
+
+        val max = flat.copy(preampGainMb = 1500)
+        assertEquals(1.0f, max.preampFraction, 0.001f)
+        assertEquals("+15dB", max.preampDbLabel)
+    }
+
+    @Test
+    fun equalizerUiState_bandsForCountSupports5Through10OrderedFrequencies() {
+        for (count in 5..10) {
+            val bands = EqualizerUiState.bandsForCount(count)
+            assertEquals(count, bands.size)
+            for (i in 0 until bands.lastIndex) {
+                assertTrue(bands[i].centerFreqHz < bands[i + 1].centerFreqHz)
+                assertEquals(i, bands[i].bandIndex)
+            }
+        }
+        assertEquals(5, EqualizerUiState.bandsForCount(2).size)
+        assertEquals(10, EqualizerUiState.bandsForCount(14).size)
+    }
+
+    @Test
+    fun fallbackCurveForPreset_supports5Through10BandsAndResamplesSmoothly() {
+        for (count in 5..10) {
+            EqualizerUiState.DEFAULT_PRESETS.forEach { preset ->
+                val curve = AudioPanelExtrasController.fallbackCurveForPreset(preset, count)
+                assertEquals(count, curve.size)
+                assertTrue(curve.all { it in 0f..1f })
+            }
+        }
+
+        val fiveBands = EqualizerUiState.bandsForCount(5).mapIndexed { idx, band ->
+            band.copy(levelMb = if (idx == 0) 1200 else 0)
+        }
+        val tenBands = EqualizerUiState.bandsForCount(10)
+        val resampled = AudioPanelExtrasController.resampleBandsByLogFreq(fiveBands, tenBands)
+        assertEquals(10, resampled.size)
+        assertEquals(1200, resampled.first().levelMb)
+        assertTrue(resampled[1].levelMb > 0)
+        assertEquals(0, resampled.last().levelMb)
     }
 }

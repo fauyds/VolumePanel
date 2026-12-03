@@ -81,6 +81,7 @@ fun EqualizerOverlayCard(
     onToggleEnabled: () -> Unit,
     onSelectPreset: (Int) -> Unit,
     onSetBandFraction: (Int, Float) -> Unit,
+    onSetPreampFraction: (Float) -> Unit = {},
     onUserInteraction: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -113,6 +114,7 @@ fun EqualizerOverlayCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Row(
+                    modifier = Modifier.weight(1f, fill = false),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy((6f * compactPreviewScale).dp),
                 ) {
@@ -132,30 +134,64 @@ fun EqualizerOverlayCard(
                     )
                 }
 
-                Box(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(
-                            if (eqState.isEnabled) colors.sliderAccent else colors.inactiveTrack,
-                        )
-                        .clickable {
-                            onUserInteraction()
-                            onToggleEnabled()
-                        }
-                        .padding(
-                            horizontal = (5f * compactPreviewScale).dp,
-                            vertical = (1.5f * compactPreviewScale).dp,
-                        )
-                        .testTag("overlay_eq_power_toggle"),
-                    contentAlignment = Alignment.Center,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy((5f * compactPreviewScale).dp),
                 ) {
-                    Text(
-                        text = if (eqState.isEnabled) "ON" else "OFF",
-                        fontFamily = JetBrainsMonoFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = (9.5f * compactPreviewScale).sp,
-                        color = if (eqState.isEnabled) onAccent else colors.secondaryOnCard,
-                    )
+                    val isBoostActive = eqState.isEnabled && eqState.preampGainMb > 0
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(
+                                if (isBoostActive) {
+                                    colors.sliderAccent.copy(alpha = 0.16f)
+                                } else {
+                                    colors.inactiveTrack.copy(alpha = 0.65f)
+                                },
+                            )
+                            .padding(
+                                horizontal = (5f * compactPreviewScale).dp,
+                                vertical = (1.5f * compactPreviewScale).dp,
+                            )
+                            .testTag("overlay_eq_preamp_badge"),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = eqState.preampDbLabel,
+                            fontFamily = JetBrainsMonoFamily,
+                            fontWeight = if (isBoostActive) FontWeight.Bold else FontWeight.Medium,
+                            fontSize = (8.8f * compactPreviewScale).sp,
+                            color = if (isBoostActive) colors.sliderAccent else colors.secondaryOnCard,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(
+                                if (eqState.isEnabled) colors.sliderAccent else colors.inactiveTrack,
+                            )
+                            .clickable {
+                                onUserInteraction()
+                                onToggleEnabled()
+                            }
+                            .padding(
+                                horizontal = (5f * compactPreviewScale).dp,
+                                vertical = (1.5f * compactPreviewScale).dp,
+                            )
+                            .testTag("overlay_eq_power_toggle"),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = if (eqState.isEnabled) "ON" else "OFF",
+                            fontFamily = JetBrainsMonoFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = (9.5f * compactPreviewScale).sp,
+                            color = if (eqState.isEnabled) onAccent else colors.secondaryOnCard,
+                        )
+                    }
                 }
             }
 
@@ -235,17 +271,40 @@ fun EqualizerOverlayCard(
                 }
             }
 
+            val bandCount = eqState.bands.size.coerceAtLeast(1)
+            val sliderSpacing = (if (bandCount >= 8) 2f else 4f) * compactPreviewScale
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(sliderHeight)
                     .alpha(if (eqState.isEnabled) 1f else 0.45f),
-                horizontalArrangement = Arrangement.spacedBy((4f * compactPreviewScale).dp),
+                horizontalArrangement = Arrangement.spacedBy(sliderSpacing.dp),
                 verticalAlignment = Alignment.Bottom,
             ) {
+                EqualizerVerticalPreampSlider(
+                    fraction = eqState.preampFraction,
+                    dbLabel = eqState.preampDbLabel,
+                    isBoostActive = eqState.isEnabled && eqState.preampGainMb > 0,
+                    totalBands = bandCount,
+                    activeColor = colors.sliderAccent,
+                    inactiveColor = colors.inactiveTrack,
+                    labelColor = colors.secondaryOnCard,
+                    scale = compactPreviewScale,
+                    onFractionChange = { f ->
+                        onUserInteraction()
+                        onSetPreampFraction(f)
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .testTag("overlay_eq_preamp_slider"),
+                )
+
                 eqState.bands.forEach { band ->
                     EqualizerBandSlider(
                         band = band,
+                        totalBands = bandCount,
                         activeColor = colors.sliderAccent,
                         inactiveColor = colors.inactiveTrack,
                         labelColor = colors.secondaryOnCard,
@@ -265,9 +324,17 @@ fun EqualizerOverlayCard(
     }
 }
 
+private fun bandLabelFontSizeSp(totalBands: Int, scale: Float): Float = when {
+    totalBands >= 9 -> 6.6f * scale
+    totalBands >= 7 -> 7.4f * scale
+    totalBands == 6 -> 8.0f * scale
+    else -> 8.5f * scale
+}
+
 @Composable
 private fun EqualizerBandSlider(
     band: EqualizerBandState,
+    totalBands: Int,
     activeColor: Color,
     inactiveColor: Color,
     labelColor: Color,
@@ -275,11 +342,18 @@ private fun EqualizerBandSlider(
     onFractionChange: (Float) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val clamped = band.fraction.coerceIn(0f, 1f)
+    var dragFraction by remember(band.bandIndex) { mutableStateOf<Float?>(null) }
+    val targetFraction = dragFraction ?: clamped
     val animatedFraction by animateFloatAsState(
-        targetValue = band.fraction,
+        targetValue = targetFraction,
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioNoBouncy),
         label = "eqBandFraction_${band.bandIndex}",
     )
+    val drawFraction = if (dragFraction != null) targetFraction else animatedFraction
+    val displayLabel = remember(band.label, totalBands) {
+        if (totalBands >= 7) band.label.removeSuffix("Hz") else band.label
+    }
 
     Column(
         modifier = modifier,
@@ -289,7 +363,7 @@ private fun EqualizerBandSlider(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .pointerInput(band.bandIndex) {
+                .pointerInput(band.bandIndex, scale) {
                     detectTapGestures { offset ->
                         val pad = (6f * scale).dp.toPx()
                         val usable = (size.height - pad * 2f).coerceAtLeast(1f)
@@ -297,14 +371,28 @@ private fun EqualizerBandSlider(
                         onFractionChange(1f - y / usable)
                     }
                 }
-                .pointerInput(band.bandIndex) {
-                    detectVerticalDragGestures { change, _ ->
-                        change.consume()
-                        val pad = (6f * scale).dp.toPx()
-                        val usable = (size.height - pad * 2f).coerceAtLeast(1f)
-                        val y = (change.position.y - pad).coerceIn(0f, usable)
-                        onFractionChange(1f - y / usable)
-                    }
+                .pointerInput(band.bandIndex, scale) {
+                    detectVerticalDragGestures(
+                        onDragStart = { startOffset ->
+                            val pad = (6f * scale).dp.toPx()
+                            val usable = (size.height - pad * 2f).coerceAtLeast(1f)
+                            val y = (startOffset.y - pad).coerceIn(0f, usable)
+                            val updated = (1f - y / usable).coerceIn(0f, 1f)
+                            dragFraction = updated
+                            onFractionChange(updated)
+                        },
+                        onVerticalDrag = { change, _ ->
+                            change.consume()
+                            val pad = (6f * scale).dp.toPx()
+                            val usable = (size.height - pad * 2f).coerceAtLeast(1f)
+                            val y = (change.position.y - pad).coerceIn(0f, usable)
+                            val updated = (1f - y / usable).coerceIn(0f, 1f)
+                            dragFraction = updated
+                            onFractionChange(updated)
+                        },
+                        onDragEnd = { dragFraction = null },
+                        onDragCancel = { dragFraction = null },
+                    )
                 },
             contentAlignment = Alignment.Center,
         ) {
@@ -314,14 +402,16 @@ private fun EqualizerBandSlider(
                 val topY = pad
                 val bottomY = (size.height - pad).coerceAtLeast(topY + 1f)
                 val midY = (topY + bottomY) / 2f
-                val thumbY = bottomY - (bottomY - topY) * animatedFraction
+                val thumbY = bottomY - (bottomY - topY) * drawFraction
                 val trackW = (3f * scale).coerceAtLeast(1.8f).dp.toPx()
+                val thumbRadius = (if (totalBands >= 8) 4.1f else 4.8f)
+                    .let { (it * scale).coerceAtLeast(2.8f).dp.toPx() }
 
                 // 0 dB center reference tick
                 drawLine(
                     color = inactiveColor,
-                    start = Offset(cx - (5f * scale).dp.toPx(), midY),
-                    end = Offset(cx + (5f * scale).dp.toPx(), midY),
+                    start = Offset(cx - (4.5f * scale).dp.toPx(), midY),
+                    end = Offset(cx + (4.5f * scale).dp.toPx(), midY),
                     strokeWidth = (1.2f * scale).coerceAtLeast(1f).dp.toPx(),
                     cap = StrokeCap.Round,
                 )
@@ -342,7 +432,7 @@ private fun EqualizerBandSlider(
                 )
                 drawCircle(
                     color = activeColor,
-                    radius = (4.8f * scale).coerceAtLeast(3.2f).dp.toPx(),
+                    radius = thumbRadius,
                     center = Offset(cx, thumbY),
                 )
             }
@@ -351,11 +441,135 @@ private fun EqualizerBandSlider(
         Spacer(modifier = Modifier.height((0.5f * scale).dp))
 
         Text(
-            text = band.label,
+            text = displayLabel,
             fontFamily = JetBrainsMonoFamily,
-            fontSize = (8.5f * scale).sp,
+            fontSize = bandLabelFontSizeSp(totalBands, scale).sp,
             color = labelColor,
             maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Clip,
+        )
+    }
+}
+
+@Composable
+private fun EqualizerVerticalPreampSlider(
+    fraction: Float,
+    dbLabel: String,
+    isBoostActive: Boolean,
+    totalBands: Int,
+    activeColor: Color,
+    inactiveColor: Color,
+    labelColor: Color,
+    scale: Float,
+    onFractionChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val clamped = fraction.coerceIn(0f, 1f)
+    var dragFraction by remember { mutableStateOf<Float?>(null) }
+    val targetFraction = dragFraction ?: clamped
+    val animatedFraction by animateFloatAsState(
+        targetValue = targetFraction,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioNoBouncy),
+        label = "eqPreampVerticalFraction",
+    )
+    val drawFraction = if (dragFraction != null) targetFraction else animatedFraction
+
+    Column(
+        modifier = modifier
+            .semantics {
+                contentDescription = "Preamp sound booster $dbLabel"
+            },
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .pointerInput(scale) {
+                    detectTapGestures { offset ->
+                        val pad = (6f * scale).dp.toPx()
+                        val usable = (size.height - pad * 2f).coerceAtLeast(1f)
+                        val y = (offset.y - pad).coerceIn(0f, usable)
+                        onFractionChange((1f - y / usable).coerceIn(0f, 1f))
+                    }
+                }
+                .pointerInput(scale) {
+                    detectVerticalDragGestures(
+                        onDragStart = { startOffset ->
+                            val pad = (6f * scale).dp.toPx()
+                            val usable = (size.height - pad * 2f).coerceAtLeast(1f)
+                            val y = (startOffset.y - pad).coerceIn(0f, usable)
+                            val updated = (1f - y / usable).coerceIn(0f, 1f)
+                            dragFraction = updated
+                            onFractionChange(updated)
+                        },
+                        onVerticalDrag = { change, _ ->
+                            change.consume()
+                            val pad = (6f * scale).dp.toPx()
+                            val usable = (size.height - pad * 2f).coerceAtLeast(1f)
+                            val y = (change.position.y - pad).coerceIn(0f, usable)
+                            val updated = (1f - y / usable).coerceIn(0f, 1f)
+                            dragFraction = updated
+                            onFractionChange(updated)
+                        },
+                        onDragEnd = { dragFraction = null },
+                        onDragCancel = { dragFraction = null },
+                    )
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val cx = size.width / 2f
+                val pad = (6f * scale).dp.toPx()
+                val topY = pad
+                val bottomY = (size.height - pad).coerceAtLeast(topY + 1f)
+                val thumbY = bottomY - (bottomY - topY) * drawFraction
+                val trackW = (3.2f * scale).coerceAtLeast(1.8f).dp.toPx()
+                val thumbRadius = (if (totalBands >= 8) 4.3f else 5.0f)
+                    .let { (it * scale).coerceAtLeast(2.9f).dp.toPx() }
+
+                drawLine(
+                    color = inactiveColor,
+                    start = Offset(cx, topY),
+                    end = Offset(cx, bottomY),
+                    strokeWidth = trackW,
+                    cap = StrokeCap.Round,
+                )
+                if (drawFraction > 0.001f) {
+                    drawLine(
+                        color = activeColor,
+                        start = Offset(cx, bottomY),
+                        end = Offset(cx, thumbY),
+                        strokeWidth = trackW,
+                        cap = StrokeCap.Round,
+                    )
+                }
+                if (isBoostActive) {
+                    drawCircle(
+                        color = activeColor.copy(alpha = 0.22f),
+                        radius = thumbRadius * 1.65f,
+                        center = Offset(cx, thumbY),
+                    )
+                }
+                drawCircle(
+                    color = activeColor,
+                    radius = thumbRadius,
+                    center = Offset(cx, thumbY),
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height((0.5f * scale).dp))
+
+        Text(
+            text = "Pre",
+            fontFamily = JetBrainsMonoFamily,
+            fontSize = bandLabelFontSizeSp(totalBands, scale).sp,
+            fontWeight = if (isBoostActive) FontWeight.Bold else FontWeight.Medium,
+            color = if (isBoostActive) activeColor else labelColor,
+            maxLines = 1,
+            softWrap = false,
             overflow = TextOverflow.Clip,
         )
     }

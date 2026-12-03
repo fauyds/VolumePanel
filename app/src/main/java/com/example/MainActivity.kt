@@ -298,6 +298,10 @@ private fun VolCraftRoot(
                 viewModel.onOverlayInteraction()
                 viewModel.setEqualizerBandFraction(bandIdx, fraction)
             },
+            onSetEqualizerPreampFraction = { fraction ->
+                viewModel.onOverlayInteraction()
+                viewModel.setEqualizerPreampFraction(fraction)
+            },
             onMediaPrevious = {
                 viewModel.onOverlayInteraction()
                 viewModel.dispatchMediaPrevious()
@@ -390,6 +394,9 @@ private fun TabContentArea(
                 onSetEqualizerBandFraction = { bandIdx, fraction ->
                     viewModel.setEqualizerBandFraction(bandIdx, fraction)
                 },
+                onSetEqualizerPreampFraction = { fraction ->
+                    viewModel.setEqualizerPreampFraction(fraction)
+                },
                 onMediaPrevious = { viewModel.dispatchMediaPrevious() },
                 onMediaPlayPause = { viewModel.dispatchMediaPlayPause() },
                 onMediaNext = { viewModel.dispatchMediaNext() },
@@ -423,6 +430,9 @@ private fun TabContentArea(
                 onSetEqualizerBandFraction = { bandIdx, fraction ->
                     viewModel.setEqualizerBandFraction(bandIdx, fraction)
                 },
+                onSetEqualizerPreampFraction = { fraction ->
+                    viewModel.setEqualizerPreampFraction(fraction)
+                },
                 onMediaPrevious = { viewModel.dispatchMediaPrevious() },
                 onMediaPlayPause = { viewModel.dispatchMediaPlayPause() },
                 onMediaNext = { viewModel.dispatchMediaNext() },
@@ -448,6 +458,8 @@ private fun TabContentArea(
                 onSetHoldToChangeVolume = { viewModel.setHoldToChangeVolume(it) },
                 onSetSquareButtons = { viewModel.setSquareButtons(it) },
                 onSetHorizontalPieFullCardBottomButtons = { viewModel.setHorizontalPieFullCardBottomButtons(it) },
+                onSetPieBottomExtraToolCards = { viewModel.setPieBottomExtraToolCards(it) },
+                onSetEqualizerBandCount = { viewModel.setEqualizerBandCount(it) },
                 onSetSliderStyle = { viewModel.setSliderStyle(it) },
                 onUpdateM3Slider = { viewModel.updateM3SliderConfig(it) },
                 onUpdateStraightSlider = { viewModel.updateStraightSliderConfig(it) },

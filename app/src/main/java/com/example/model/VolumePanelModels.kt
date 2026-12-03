@@ -288,6 +288,8 @@ data class VolumePanelConfig(
     val holdToChangeVolume: Boolean = true,
     val squareButtons: Boolean = false,
     val horizontalPieFullCardBottomButtons: Boolean = false,
+    val pieBottomExtraToolCards: Boolean = false,
+    val equalizerBandCount: Int = 5,
     val sliderStyle: SliderStyle = SliderStyle.PANEL_DEFAULT,
     val m3Slider: M3SliderConfig = M3SliderConfig(),
     val straightSlider: StraightSliderConfig = StraightSliderConfig(),
@@ -362,20 +364,77 @@ data class EqualizerUiState(
     val presets: List<String> = DEFAULT_PRESETS,
     val selectedPresetIndex: Int = 0,
     val bands: List<EqualizerBandState> = defaultBands(),
+    val preampGainMb: Int = 0,
+    val minPreampGainMb: Int = 0,
+    val maxPreampGainMb: Int = 1500,
 ) {
     val selectedPresetLabel: String
         get() = presets.getOrNull(selectedPresetIndex) ?: "Custom"
 
+    val preampFraction: Float
+        get() {
+            val range = (maxPreampGainMb - minPreampGainMb).coerceAtLeast(1)
+            return ((preampGainMb - minPreampGainMb).toFloat() / range.toFloat()).coerceIn(0f, 1f)
+        }
+
+    val preampDbLabel: String
+        get() {
+            val wholeDb = (preampGainMb / 100f).let { kotlin.math.round(it * 10f) / 10f }
+            val intDb = kotlin.math.round(wholeDb)
+            return if (kotlin.math.abs(wholeDb - intDb) < 0.05f) {
+                val formatted = intDb.toInt()
+                if (formatted >= 0) "+${formatted}dB" else "${formatted}dB"
+            } else {
+                if (wholeDb >= 0f) "+%.1fdB".format(wholeDb) else "%.1fdB".format(wholeDb)
+            }
+        }
+
     companion object {
+        const val MIN_BAND_COUNT = 5
+        const val MAX_BAND_COUNT = 10
         val DEFAULT_PRESETS = listOf("Flat", "Bass", "Vocal", "Treble", "Rock")
 
-        fun defaultBands(): List<EqualizerBandState> = listOf(
-            EqualizerBandState(0, "60Hz", 60, -1500, 1500, 0),
-            EqualizerBandState(1, "230Hz", 230, -1500, 1500, 0),
-            EqualizerBandState(2, "910Hz", 910, -1500, 1500, 0),
-            EqualizerBandState(3, "3.6k", 3600, -1500, 1500, 0),
-            EqualizerBandState(4, "14k", 14000, -1500, 1500, 0),
-        )
+        fun defaultBands(): List<EqualizerBandState> = bandsForCount(MIN_BAND_COUNT)
+
+        fun bandsForCount(
+            count: Int,
+            minMb: Int = -1500,
+            maxMb: Int = 1500,
+        ): List<EqualizerBandState> {
+            val safeCount = count.coerceIn(MIN_BAND_COUNT, MAX_BAND_COUNT)
+            val freqsHz = when (safeCount) {
+                5 -> listOf(60, 230, 910, 3600, 14000)
+                6 -> listOf(60, 170, 480, 1400, 4200, 12000)
+                7 -> listOf(60, 150, 400, 1000, 2400, 6000, 15000)
+                8 -> listOf(50, 125, 315, 800, 2000, 4500, 9000, 16000)
+                9 -> listOf(40, 100, 240, 550, 1200, 2500, 5000, 10000, 16000)
+                else -> listOf(31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000)
+            }
+            val safeMin = minMb
+            val safeMax = maxMb.coerceAtLeast(safeMin + 100)
+            val defaultLevel = 0.coerceIn(safeMin, safeMax)
+            return freqsHz.mapIndexed { idx, hz ->
+                val label = when {
+                    hz >= 1000 -> {
+                        val khz = hz / 1000f
+                        if (khz >= 10f || kotlin.math.round(khz * 10f).toInt() % 10 == 0) {
+                            "${kotlin.math.round(khz).toInt()}k"
+                        } else {
+                            "%.1fk".format(java.util.Locale.US, khz)
+                        }
+                    }
+                    else -> "${hz}Hz"
+                }
+                EqualizerBandState(
+                    bandIndex = idx,
+                    label = label,
+                    centerFreqHz = hz,
+                    minLevelMb = safeMin,
+                    maxLevelMb = safeMax,
+                    levelMb = defaultLevel,
+                )
+            }
+        }
     }
 }
 

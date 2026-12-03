@@ -59,6 +59,8 @@ class VolumePreferencesRepository(private val context: Context) {
         val HOLD_TO_CHANGE_VOLUME = booleanPreferencesKey("hold_to_change_volume")
         val SQUARE_BUTTONS = booleanPreferencesKey("square_buttons")
         val HORIZONTAL_PIE_FULL_CARD_BOTTOM_BUTTONS = booleanPreferencesKey("horizontal_pie_full_card_bottom_buttons")
+        val PIE_BOTTOM_EXTRA_TOOL_CARDS = booleanPreferencesKey("pie_bottom_extra_tool_cards")
+        val EQUALIZER_BAND_COUNT = intPreferencesKey("equalizer_band_count")
 
         // Slider Style & Per-Style Parameters
         val SLIDER_STYLE = stringPreferencesKey("slider_style")
@@ -152,6 +154,8 @@ class VolumePreferencesRepository(private val context: Context) {
             holdToChangeVolume = prefs[Keys.HOLD_TO_CHANGE_VOLUME] ?: true,
             squareButtons = prefs[Keys.SQUARE_BUTTONS] ?: false,
             horizontalPieFullCardBottomButtons = prefs[Keys.HORIZONTAL_PIE_FULL_CARD_BOTTOM_BUTTONS] ?: false,
+            pieBottomExtraToolCards = prefs[Keys.PIE_BOTTOM_EXTRA_TOOL_CARDS] ?: false,
+            equalizerBandCount = (prefs[Keys.EQUALIZER_BAND_COUNT] ?: 5).coerceIn(5, 10),
             sliderStyle = SliderStyle.fromId(prefs[Keys.SLIDER_STYLE]),
             m3Slider = M3SliderConfig(
                 activeTrackThicknessDp = prefs[Keys.M3_ACTIVE_THICKNESS] ?: 16.0f,
@@ -298,6 +302,14 @@ class VolumePreferencesRepository(private val context: Context) {
         context.volumeDataStore.edit { it[Keys.HORIZONTAL_PIE_FULL_CARD_BOTTOM_BUTTONS] = enabled }
     }
 
+    suspend fun setPieBottomExtraToolCards(enabled: Boolean) {
+        context.volumeDataStore.edit { it[Keys.PIE_BOTTOM_EXTRA_TOOL_CARDS] = enabled }
+    }
+
+    suspend fun setEqualizerBandCount(count: Int) {
+        context.volumeDataStore.edit { it[Keys.EQUALIZER_BAND_COUNT] = count.coerceIn(5, 10) }
+    }
+
     suspend fun setSliderStyle(sliderStyle: SliderStyle) {
         context.volumeDataStore.edit { it[Keys.SLIDER_STYLE] = sliderStyle.id }
     }
@@ -419,6 +431,8 @@ class VolumePreferencesRepository(private val context: Context) {
             prefs[Keys.HOLD_TO_CHANGE_VOLUME] = true
             prefs[Keys.SQUARE_BUTTONS] = false
             prefs[Keys.HORIZONTAL_PIE_FULL_CARD_BOTTOM_BUTTONS] = false
+            prefs[Keys.PIE_BOTTOM_EXTRA_TOOL_CARDS] = false
+            prefs[Keys.EQUALIZER_BAND_COUNT] = 5
             prefs[Keys.SLIDER_STYLE] = SliderStyle.PANEL_DEFAULT.id
         }
         resetThemeElementColors(isDark = false)
